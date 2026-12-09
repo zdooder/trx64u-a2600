@@ -12,13 +12,12 @@ This repository is the core only. It builds when it is checked out at `cores/a26
 
 ```sh
 git clone https://github.com/Jondalar/TRX64U-MultiCore.git
-git checkout <commit in mono/host/FROM>
 git clone <this-repo> TRX64U-MultiCore/cores/a2600
 cd TRX64U-MultiCore
-sh cores/a2600/build.sh
+sh cores/a2600/build.sh --checkout-platform
 ```
 
-`cores/a2600` is untracked in the TRX64U clone. `build.sh` does not write into that clone's git metadata. Vivado writes its products under `host/build_mono_a2600/` there.
+`cores/a2600` is untracked in the TRX64U clone. Without `--checkout-platform`, a HEAD other than the commit in `mono/host/FROM` is an error and that checkout stays where it is. With the flag, `build.sh` detaches the TRX64U tree at that commit when no tracked file is modified. It refuses the switch when `cores/a2600` is tracked, because the checkout would replace this core. Vivado writes its products under `host/build_mono_a2600/` there.
 
 `vendor/gideon` has to be present (`tools/vendor_gideon.sh` in the TRX64U tree). The app is linked from an SDK package, not from the TRX64U sources:
 

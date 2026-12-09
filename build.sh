@@ -3,20 +3,24 @@
 # TRX64U-MultiCore/cores/a2600. Vivado's working directory is that tree's host/.
 # The host HDL is the copy in mono/host/; nothing under host/ is edited.
 #
-#   cores/a2600/build.sh [--build-dir <name under host/>] [--stop synth|place|route]
+#   cores/a2600/build.sh [--checkout-platform] [--build-dir <name under host/>] [--stop synth|place|route]
 #   cores/a2600/build.sh --app --sdk <trx64-sdk-x.y.z.tar.gz> [--out <dir>]
 #   cores/a2600/build.sh --pack-cor --bit host/build_mono_a2600/a2600_mono.bit --app-bin <a2600.app> [--out <dir>]
 #
 # The bitstream lands in host/<build-dir> of the TRX64U checkout (default
 # host/build_mono_a2600): a2600_mono.bit, timing.rpt, utilization*.rpt,
 # route_status.rpt, vivado.log. Exit 1 when there is no bitstream or the setup
-# slack is negative. This script does not write git metadata in either repo.
+# slack is negative. A TRX64U HEAD other than the commit in mono/host/FROM is
+# an error, and that checkout is left as it is. --checkout-platform detaches
+# it at that commit when no tracked file is modified. cores/a2600 is untracked
+# in that tree; if the path is tracked, the switch is refused.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CORE=a2600
-BUILD="build_mono_$CORE" STOP=route PACK=0 PACKCOR=0 APP=0 SDK="" BIT="" APPBIN="" OUT=""
+BUILD="build_mono_$CORE" STOP=route PACK=0 PACKCOR=0 APP=0 SDK="" BIT="" APPBIN="" OUT="" CHECKOUT=0
 while [ $# -gt 0 ]; do
   case "$1" in
+    --checkout-platform) CHECKOUT=1; shift;;
     --build-dir) BUILD="$2"; shift 2;;
     --stop) STOP="$2"; shift 2;;
     --pack) PACK=1; shift;;
@@ -26,7 +30,7 @@ while [ $# -gt 0 ]; do
     --bit) BIT="$2"; shift 2;;
     --app-bin) APPBIN="$2"; shift 2;;
     --out) OUT="$2"; shift 2;;
-    -h|--help) sed -n '2,13p' "$0"; exit 0;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0;;
     *) echo "unknown option $1" >&2; exit 2;;
   esac
 done
@@ -52,9 +56,23 @@ if [ -z "$full" ]; then
   exit 1
 fi
 if [ "$full" != "$head_rev" ]; then
-  echo "build.sh: TRX64U HEAD is ${head_rev:0:12}; mono/host/FROM is $pin (${full:0:12})" >&2
-  echo "  Check out $pin. cores/common has to be that commit; the host HDL is the copy in mono/host." >&2
-  exit 1
+  if [ "$CHECKOUT" != 1 ]; then
+    echo "build.sh: TRX64U HEAD is ${head_rev:0:12}; mono/host/FROM is $pin (${full:0:12})" >&2
+    echo "  Pass --checkout-platform to detach the TRX64U checkout at $pin, or check it out yourself." >&2
+    exit 1
+  fi
+  if [ -n "$(git -C "$ROOT" ls-files -- "cores/a2600")" ]; then
+    echo "build.sh: cores/a2600 is tracked in the TRX64U tree. --checkout-platform would replace it." >&2
+    exit 1
+  fi
+  dirty="$(git -C "$ROOT" status --porcelain --untracked-files=no)"
+  if [ -n "$dirty" ]; then
+    echo "build.sh: TRX64U has local changes to tracked files. --checkout-platform leaves them in place." >&2
+    printf '%s\n' "$dirty" | head -20 >&2
+    exit 1
+  fi
+  echo "build.sh: detaching TRX64U at $pin"
+  git -C "$ROOT" checkout --detach "$full"
 fi
 
 for p in tools/vivado_lib.tcl tools/core_toml.py cores/common/av_port.v vendor/icepi/hdmi/audio_sample_packet.sv host; do
