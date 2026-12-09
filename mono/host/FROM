@@ -1,4 +1,4 @@
-Copy of the host files cores/a2600/mono/build_mono.tcl reads, taken from host/ at commit 34347c5ed (upstream/integration).
+Copy of the host files cores/a2600/mono/build_mono.tcl reads, taken from host/ at commit d2c1aff7f081 (v0.3.0).
 T164 3a Q1 (Alex, 2026-11-01): "Copies instead." A change in host/ does not move this core's cache key or its build; a host fix reaches this core only by copying it in here on purpose, then update this line. The files need not equal host/ (no lint compares them).
 Edits to the copies: gideon_vhdl.tcl: the local VHDL names carry $hd/ (set by build_mono.tcl); overlay.v: the two $readmemh paths point into this folder (mem/).
 pins.xdc already holds the A/V port's AVID pins (T265 P4), so the core has no avid_pins.xdc.
