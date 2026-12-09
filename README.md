@@ -1,10 +1,10 @@
 # Atari 2600 (experimental)
 
-A large (IPROG) core for TRX64U-MultiCore. The machine is [MiSTle-Dev A2600Nano](https://github.com/MiSTle-Dev/A2600Nano) (`rtl/`, commit in `rtl/NOTICE`); the board glue and the core’s own app are in `trx/` and `app/`.
+A large (IPROG) core for the TRX64 Ultimate. The machine is [MiSTle-Dev A2600Nano](https://github.com/MiSTle-Dev/A2600Nano) (`rtl/`, commit in `rtl/NOTICE`); the board glue and the core’s own app are in `trx/` and `app/`.
 
-It is experimental. There is no console BIOS. No cartridge image is shipped, and none belongs in the tree. The TRX64U [CONTRIBUTING](../../CONTRIBUTING.md) rules apply: no title lists, and no promise of a fix.
+It is experimental. There is no console BIOS. No cartridge image is shipped, and none belongs in this repository. Do not add title lists. A report is welcome; a fix is not promised.
 
-The user-manual section is [11.24](../../docs/manual/11-cores.md) in the TRX64U tree. Our own code is GPL-3.0-or-later (`LICENSE`). `rtl/NOTICE` names the vendored machine.
+This file is the manual. The code is GPL-3.0-or-later (`LICENSE`). `rtl/NOTICE` names the vendored machine.
 
 ## Checkout and build
 
@@ -41,7 +41,7 @@ Copy `a2600.cor` to the stick (`/SD/cores/a2600.cor`). Start it from the host bo
 
 The machine stays held until a cartridge is loaded. Open **F3** Library, pick a `.a26`, `.bin` or `.zip`, **RETURN**, `Run`. A zip with one cartridge member loads it; several members open a list. Home slot: `Cartridge`.
 
-The image must be **32 KiB or smaller**. Larger files are refused. Bankswitching is autodetected from the bytes (A2600Nano `detect2600`). 2K, 4K, F8, F6, F4 and Superchip on those size classes are the path that has been used on the board. Other detector schemes may load if they fit in 32 KiB.
+The image must be **32 KiB or smaller**. Larger files are refused. Bankswitching is autodetected from the bytes (A2600Nano `detect2600`). The cartridge logic implements 2K, 4K, F8, F6, F4 (those three also with Superchip RAM), FA, FE, E0, 3F, UA, E7, CV, and DPC. Each of these has been run on the board.
 
 ## Keys while the menu is closed
 
