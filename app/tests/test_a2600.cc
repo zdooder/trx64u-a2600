@@ -8,6 +8,8 @@
 extern const CoreDesc a2600_desc;   // cores.h lists the shared app's cores; the Atari 2600 is its own app (cores/a2600/app/lib)
 #include "ops_glue.h"
 #include "desc_check.h"
+#include "menuctl.h"
+#include "keyboard.h"
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -30,6 +32,24 @@ static std::vector<uint8_t> read_file(const char *path)
     while ((ch = fgetc(f)) != EOF) v.push_back((uint8_t)ch);
     fclose(f);
     return v;
+}
+
+static const char *mounted(CoreCtx *c)
+{
+    const char *s = a2600_desc.mount_slots->spec(c, 0);
+    return s ? s : "";
+}
+
+static bool cart_data(const FakeIo &io, const std::vector<uint8_t> &image)
+{
+    std::vector<uint8_t> got;
+    bool addr0 = false;
+    for (const auto &w : io.log) {
+        if (w.reg == A2600_CART_ADDR && w.v == 0) addr0 = true;
+        if (w.reg == A2600_CART_DATA) got.push_back(w.v);
+    }
+    return addr0 && got == image && io.regs[A2600_CART_SIZE] == (uint8_t)image.size()
+        && io.regs[A2600_CART_SIZE + 1] == (uint8_t)(image.size() >> 8);
 }
 
 static bool cart_bytes(const FakeIo &io, const std::vector<uint8_t> &image)
@@ -94,6 +114,7 @@ int main()
     CHECK(c.program_loaded && c.started);
     CHECK(cart_bytes(io, image));
     CHECK_STR(ops_state(&c, "a2600.cartridge.image"), "game.a26");
+    CHECK_STR(mounted(&c), "/usb0/game.a26");
     CHECK_STR(io.events.front().c_str(), "mode_reset");
     CHECK_STR(io.events.back().c_str(), "mode_unreset");
 
@@ -134,23 +155,31 @@ int main()
     for (int i = 0; i < 256; i++) ramp.push_back((uint8_t)i);
     CHECK(cart_bytes(io, ramp));
     CHECK_STR(ops_state(&c, "a2600.cartridge.image"), "carts/one.a26");
+    CHECK_STR(mounted(&c), "/usb0/one.zip");
 
     CHECK(run_file(&c, "/usb0/none.zip", msg, sizeof(msg)) != 0);
     CHECK(strstr(msg, "no .a26") != 0);
     CHECK_STR(ops_state(&c, "a2600.cartridge.image"), "carts/one.a26");
+    CHECK_STR(mounted(&c), "/usb0/one.zip");
 
     c.want_prompt.kind = 0;
     CHECK_EQ(run_file(&c, "/usb0/two.zip", msg, sizeof(msg)), 0);
     CHECK_EQ(c.want_prompt.kind, 3);
     CHECK_STR(c.want_prompt.op, "a2600.pick");
+    CHECK_STR(mounted(&c), "/usb0/one.zip");
     const char *rows = ops_state(&c, "a2600.zip.members");
     CHECK(rows && strstr(rows, "a.a26") && strstr(rows, "dir/b.bin") && !strstr(rows, "readme"));
-    OpIn in[2] = { in_int("phase", 1), in_str("answer", "1") };
+    OpIn bad[2] = { in_int("phase", 1), in_str("answer", "9") };
     OpResult r;
+    CHECK(ops_call(&c, "a2600.pick", bad, 2, &r) != 0);
+    CHECK_STR(mounted(&c), "/usb0/one.zip");
+    CHECK_STR(ops_state(&c, "a2600.cartridge.image"), "carts/one.a26");
+    OpIn in[2] = { in_int("phase", 1), in_str("answer", "1") };
     io.log.clear();
     CHECK_EQ(ops_call(&c, "a2600.pick", in, 2, &r), 0);
     CHECK(cart_bytes(io, std::vector<uint8_t>{'B', 'B', 'B'}));
     CHECK_STR(ops_state(&c, "a2600.cartridge.image"), "dir/b.bin");
+    CHECK_STR(mounted(&c), "/usb0/two.zip|dir/b.bin");
 
     // Keys 1-5 are the switches with no modifier, once per press. W is up (bit 0) and
     // Space is fire (bit 4), the host joystick's order.
@@ -212,6 +241,93 @@ int main()
         CHECK_EQ(ops_call(&c, "a2600.picture", 0, 0, &pic), 0);
     }
     CHECK_EQ(vid.view_h(), 240u);
+
+    // A stored zip with no member is not a successful mount. A spec that names the member loads that member.
+    c.media_restoring = true;
+    c.want_prompt.kind = 0;
+    writes = io.log.size();
+    CHECK(a2600_desc.mount_slots->mount(&c, 0, "/usb0/two.zip", msg, sizeof(msg)) != 0);
+    CHECK(strstr(msg, "several") != 0);
+    CHECK_EQ(c.want_prompt.kind, 0);
+    CHECK_EQ(io.log.size(), writes);
+    CHECK_STR(mounted(&c), "/usb0/two.zip|dir/b.bin");
+    io.log.clear();
+    CHECK_EQ(a2600_desc.mount_slots->mount(&c, 0, "/usb0/two.zip|a.a26", msg, sizeof(msg)), 0);
+    CHECK_EQ(c.want_prompt.kind, 0);
+    CHECK(cart_data(io, std::vector<uint8_t>{'A', 'A', 'A'}));
+    CHECK_STR(mounted(&c), "/usb0/two.zip|a.a26");
+    writes = io.log.size();
+    CHECK(a2600_desc.mount_slots->mount(&c, 0, "/usb0/two.zip|missing.bin", msg, sizeof(msg)) != 0);
+    CHECK(strstr(msg, "missing.bin") != 0);
+    CHECK_EQ(io.log.size(), writes);
+    CHECK_STR(mounted(&c), "/usb0/two.zip|a.a26");
+    c.media_restoring = false;
+
+    // Run on a zip of several images leaves the menu up on the member list. Cancel keeps the cartridge that is loaded.
+    // The chosen member then closes the menu. A zip of one image never asks, and closes the menu as before.
+    struct Host : MenuHost {
+        void info(int, char *out, int n) { if (n > 0) out[0] = 0; }
+        bool return_to_host(char *, int) { return false; }
+    } host;
+    auto row_at = [](MenuCtl &m, int i, char *left, int n) {
+        char right[80];
+        bool act = false;
+        m.row(i, left, n, right, sizeof(right), &act);
+    };
+    auto go_to = [&](MenuCtl &m, const char *name) {
+        char left[200];
+        for (int i = 0; i < m.rows(); i++) {
+            row_at(m, i, left, sizeof(left));
+            if (!strcmp(left, name)) {
+                while (m.selected() > i) m.key(KEY_UP);
+                while (m.selected() < i) m.key(KEY_DOWN);
+                return true;
+            }
+        }
+        printf("no row \"%s\" under \"%s\" (%d rows)\n", name, m.title(), m.rows());
+        for (int i = 0; i < m.rows() && i < 24; i++) {
+            row_at(m, i, left, sizeof(left));
+            printf("  [%s]\n", left);
+        }
+        return false;
+    };
+    auto run_named = [&](MenuCtl &m, const char *file) {
+        m.open();
+        m.key(KEY_F3);
+        if (strcmp(m.title(), "/usb0") != 0) {
+            CHECK(go_to(m, "usb0/"));
+            m.key(KEY_RETURN);
+        }
+        CHECK(go_to(m, file));
+        m.key(KEY_RETURN);
+        CHECK(m.chooser());
+        CHECK(go_to(m, "Run"));
+        return m.key(KEY_RETURN);
+    };
+    io.log.clear();
+    CHECK_EQ(run_file(&c, "/usb0/game.a26", msg, sizeof(msg)), 0);
+    CHECK_STR(mounted(&c), "/usb0/game.a26");
+    MenuCtl menu(&c, &host);
+    CHECK_EQ(run_named(menu, "two.zip"), MenuCtl::R_REDRAW);
+    CHECK(menu.picking());
+    CHECK_STR(mounted(&c), "/usb0/game.a26");
+    CHECK_EQ(menu.key(KEY_ESCAPE), MenuCtl::R_REDRAW);
+    CHECK(!menu.picking());
+    CHECK_STR(mounted(&c), "/usb0/game.a26");
+    CHECK_STR(ops_state(&c, "a2600.cartridge.image"), "game.a26");
+    CHECK_EQ(run_named(menu, "two.zip"), MenuCtl::R_REDRAW);
+    CHECK(menu.picking());
+    CHECK(go_to(menu, "dir/b.bin"));
+    io.log.clear();
+    CHECK_EQ(menu.key(KEY_RETURN), MenuCtl::R_CLOSE);
+    CHECK(!menu.picking());
+    CHECK(cart_bytes(io, std::vector<uint8_t>{'B', 'B', 'B'}));
+    CHECK_STR(mounted(&c), "/usb0/two.zip|dir/b.bin");
+    io.log.clear();
+    CHECK_EQ(run_named(menu, "one.zip"), MenuCtl::R_CLOSE);
+    CHECK(!menu.picking());
+    CHECK(cart_bytes(io, ramp));
+    CHECK_STR(mounted(&c), "/usb0/one.zip");
 
     DONE("test_a2600");
 }

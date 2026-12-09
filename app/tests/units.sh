@@ -12,7 +12,7 @@ a2600app() { local INC=("${INC_A2600[@]}") CORE_TESTS="$TESTS_A2600" CA_APP=a260
 # The sources are the app's own: a2600.cc with zip/tinfl and the base's (no other core).
 A2600="a2600.cc a2600_zip.cc a2600_tinfl.c $BASEL"
 A2600D="desc_check.cc overlay.cc descrec.cc $A2600"
-a2600app run a2600 test_a2600.cc desc_check.cc $A2600
+a2600app run a2600 test_a2600.cc desc_check.cc menuctl.cc picklist.cc filemgr.cc menukeytab.cc menuflows.cc menuvlist.cc lineedit.cc $A2600
 a2600app run a2600_memops test_memops.cc $SVC $A2600D
 RARGS="$T/bundles/desc_own.bin" a2600app run a2600_desc test_desc.cc menuctl.cc picklist.cc filemgr.cc menukeytab.cc menuflows.cc menuvlist.cc lineedit.cc menutree.cc $A2600D
 RARGS="$BUN/app" a2600app run a2600_descgen test_descgen.cc compiled_table.cc libfiles.cc libmenu.cc bundle.cc mediumwait.cc libload.cc libscan.cc instfiles.cc instcore.cc start.cc handover.cc $A2600D

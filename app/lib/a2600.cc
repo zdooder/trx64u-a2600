@@ -21,7 +21,8 @@
 
 struct A2600State {
     char name[56];
-    char path[FS_PATH_MAX];
+    char path[FS_PATH_MAX];       // the mount spec: a file, or "<zip>|<member>" once a cartridge was chosen from a zip of several
+    char pending[FS_PATH_MAX];    // a zip whose member list is up; kept off the spec until one member is loaded
     A2600Member mem[A2600_MEMBERS];
     int nmem;
     char list[A2600_MEMBERS * 64];
@@ -71,6 +72,7 @@ static int load_image(CoreCtx *c, const uint8_t *image, uint32_t n, const char *
     a2600_init(c, msg, msglen);
     c->program_loaded = false;
     st->path[0] = 0;
+    st->pending[0] = 0;
     st->nmem = 0;
     c->io->delay_ms(2);
     c->io->wr(A2600_CART_ADDR, 0);
@@ -106,9 +108,48 @@ static int load_member(CoreCtx *c, CoreFile *f, const A2600Member *m, const char
     return rc;
 }
 
-static int a2600_run(CoreCtx *c, const char *path, char *msg, int msglen)
+// A stored spec is the file, or "<zip>|<member>" when the file is a zip and one of several images was chosen.
+// The member is the rest of the text, so a name that itself contains '|' still round-trips.
+static void split_spec(const char *spec, char *path, int pathlen, const char **member)
+{
+    *member = 0;
+    const char *bar = strchr(spec, '|');
+    if (bar && (int)(bar - spec) < pathlen) {
+        int n = (int)(bar - spec);
+        memcpy(path, spec, (size_t)n);
+        path[n] = 0;
+        if (ext_is(path, ".zip")) {
+            if (bar[1]) *member = bar + 1;
+            return;
+        }
+    }
+    snprintf(path, pathlen, "%s", spec);
+}
+
+static int remember(char *dst, int n, const char *zip, const char *member, char *msg, int msglen)
+{
+    int w = member && member[0] ? snprintf(dst, (size_t)n, "%s|%s", zip, member) : snprintf(dst, (size_t)n, "%s", zip);
+    if (w < 0 || w >= n) {
+        snprintf(msg, msglen, "the path of the chosen cartridge does not fit");
+        return 1;
+    }
+    return 0;
+}
+
+static int find_member(const A2600State *st, int n, const char *name)
+{
+    for (int i = 0; i < n; i++) {
+        if (!strcmp(st->mem[i].name, name)) return i;
+    }
+    return -1;
+}
+
+static int a2600_run(CoreCtx *c, const char *spec, char *msg, int msglen)
 {
     A2600State *st = a2600_state(c);
+    char path[FS_PATH_MAX];
+    const char *member = 0;
+    split_spec(spec, path, (int)sizeof(path), &member);
     MediaLoading loading(c);
     CoreFile *f = c->fs->open(path, false);
     if (!f) {
@@ -119,19 +160,46 @@ static int a2600_run(CoreCtx *c, const char *path, char *msg, int msglen)
         int n = 0;
         int rc = a2600_zip_list(f, st->mem, &n, msg, msglen);
         if (rc) { c->fs->close(f); return 1; }
-        st->nmem = n;
         if (n == 0) {
             c->fs->close(f);
             snprintf(msg, msglen, "the zip has no .a26 or .bin image");
             return 1;
         }
+        if (member) {
+            int idx = find_member(st, n, member);
+            if (idx < 0) {
+                c->fs->close(f);
+                snprintf(msg, msglen, "the zip has no cartridge \"%s\"", member);
+                return 1;
+            }
+            char stored[FS_PATH_MAX];
+            A2600Member chosen = st->mem[idx];
+            if (remember(stored, (int)sizeof(stored), path, chosen.name, msg, msglen)) {
+                c->fs->close(f);
+                return 1;
+            }
+            rc = load_member(c, f, &chosen, stored, msg, msglen);
+            c->fs->close(f);
+            return rc;
+        }
         if (n == 1) {
-            rc = load_member(c, f, &st->mem[0], path, msg, msglen);
+            char stored[FS_PATH_MAX];
+            if (remember(stored, (int)sizeof(stored), path, 0, msg, msglen)) {
+                c->fs->close(f);
+                return 1;
+            }
+            rc = load_member(c, f, &st->mem[0], stored, msg, msglen);
             c->fs->close(f);
             return rc;
         }
         c->fs->close(f);
-        snprintf(st->path, sizeof(st->path), "%s", path);
+        // A restore has no menu to draw the list. Success here would store the zip and drop the image that is actually loaded.
+        if (c->media_restoring) {
+            snprintf(msg, msglen, "the zip holds several cartridges and none was chosen");
+            return 1;
+        }
+        st->nmem = n;
+        snprintf(st->pending, sizeof(st->pending), "%s", path);
         ops_ask_list(c, "a2600.pick", 1, "Cartridge", "a2600.zip.members");
         return 0;
     }
@@ -157,18 +225,23 @@ static int a2600_pick(CoreCtx *c, const char *answer, char *msg, int msglen)
     A2600State *st = a2600_state(c);
     char *end = 0;
     long idx = answer ? strtol(answer, &end, 10) : -1;
-    if (!answer || end == answer || *end || idx < 0 || idx >= st->nmem || !st->path[0]) {
+    if (!answer || end == answer || *end || idx < 0 || idx >= st->nmem || !st->pending[0]) {
         snprintf(msg, msglen, "that is not one of the cartridges in the zip");
         return 1;
     }
     MediaLoading loading(c);
-    CoreFile *f = c->fs->open(st->path, false);
+    CoreFile *f = c->fs->open(st->pending, false);
     if (!f) {
-        snprintf(msg, msglen, "cannot open %s", st->path);
+        snprintf(msg, msglen, "cannot open %s", st->pending);
         return 1;
     }
     A2600Member chosen = st->mem[idx];
-    int rc = load_member(c, f, &chosen, st->path, msg, msglen);
+    char stored[FS_PATH_MAX];
+    if (remember(stored, (int)sizeof(stored), st->pending, chosen.name, msg, msglen)) {
+        c->fs->close(f);
+        return 1;
+    }
+    int rc = load_member(c, f, &chosen, stored, msg, msglen);
     c->fs->close(f);
     return rc;
 }
@@ -263,7 +336,10 @@ static int slot_eject(CoreCtx *c, int, char *msg, int msglen)
 {
     a2600_init(c, msg, msglen);
     c->program_loaded = false;
-    a2600_state(c)->path[0] = 0;
+    A2600State *st = a2600_state(c);
+    st->path[0] = 0;
+    st->pending[0] = 0;
+    st->nmem = 0;
     mount_notify(c, 0);
     return 0;
 }
