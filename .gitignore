@@ -1,0 +1,8 @@
+sim/build/
+sim/xsimlib/
+sim/rom.hex
+sim/ports.vh
+*.log
+*.jou
+.Xil/
+__pycache__/
