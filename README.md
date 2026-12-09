@@ -10,20 +10,27 @@ The user-manual section is [11.24](../../docs/manual/11-cores.md) in the TRX64U 
 
 This repository is the core only. It builds when it is checked out at `cores/a2600` inside a TRX64U-MultiCore tree, and that tree is the commit named in `mono/host/FROM`. The host HDL in the bitstream is the copy under `mono/host/`. The TRX64U checkout supplies `cores/common`, `vendor/gideon`, `vendor/icepi`, and `tools/`.
 
-```sh
+`build.sh` is bash. Run it with `bash`, not `sh`. When `vivado` is not already on `PATH`, the script sources `/opt/Xilinx/Vivado/2024.1/settings64.sh`. Without that install, use the `vivado-env:2024.1` image and run the script inside it from the TRX64U root.
+
+```bash
 git clone https://github.com/Jondalar/TRX64U-MultiCore.git
 git clone <this-repo> TRX64U-MultiCore/cores/a2600
 cd TRX64U-MultiCore
-sh cores/a2600/build.sh --checkout-platform
+bash cores/a2600/build.sh --checkout-platform
+```
+
+```bash
+docker run --rm -v "$PWD":/src -w /src vivado-env:2024.1 \
+  bash cores/a2600/build.sh --checkout-platform
 ```
 
 `cores/a2600` is untracked in the TRX64U clone. Without `--checkout-platform`, a HEAD other than the commit in `mono/host/FROM` is an error and that checkout stays where it is. With the flag, `build.sh` detaches the TRX64U tree at that commit when no tracked file is modified. It refuses the switch when `cores/a2600` is tracked, because the checkout would replace this core. Vivado writes its products under `host/build_mono_a2600/` there.
 
 `vendor/gideon` has to be present (`tools/vendor_gideon.sh` in the TRX64U tree). The app is linked from an SDK package, not from the TRX64U sources:
 
-```sh
-sh cores/a2600/build.sh --app --sdk /path/to/trx64-sdk-x.y.z.tar.gz
-sh cores/a2600/build.sh --pack-cor --bit host/build_mono_a2600/a2600_mono.bit --app-bin dist/a2600.app
+```bash
+bash cores/a2600/build.sh --app --sdk /path/to/trx64-sdk-x.y.z.tar.gz
+bash cores/a2600/build.sh --pack-cor --bit host/build_mono_a2600/a2600_mono.bit --app-bin dist/a2600.app
 ```
 
 `--app` writes `dist/a2600.app` in the TRX64U checkout. `--pack-cor` writes `dist/a2600.cor`.

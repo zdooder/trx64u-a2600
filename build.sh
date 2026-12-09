@@ -2,10 +2,11 @@
 # Build the Atari 2600 as a large core. This repo is checked out at
 # TRX64U-MultiCore/cores/a2600. Vivado's working directory is that tree's host/.
 # The host HDL is the copy in mono/host/; nothing under host/ is edited.
+# Run it with bash, not sh.
 #
-#   cores/a2600/build.sh [--checkout-platform] [--build-dir <name under host/>] [--stop synth|place|route]
-#   cores/a2600/build.sh --app --sdk <trx64-sdk-x.y.z.tar.gz> [--out <dir>]
-#   cores/a2600/build.sh --pack-cor --bit host/build_mono_a2600/a2600_mono.bit --app-bin <a2600.app> [--out <dir>]
+#   bash cores/a2600/build.sh [--checkout-platform] [--build-dir <name under host/>] [--stop synth|place|route]
+#   bash cores/a2600/build.sh --app --sdk <trx64-sdk-x.y.z.tar.gz> [--out <dir>]
+#   bash cores/a2600/build.sh --pack-cor --bit host/build_mono_a2600/a2600_mono.bit --app-bin <a2600.app> [--out <dir>]
 #
 # The bitstream lands in host/<build-dir> of the TRX64U checkout (default
 # host/build_mono_a2600): a2600_mono.bit, timing.rpt, utilization*.rpt,
@@ -30,7 +31,7 @@ while [ $# -gt 0 ]; do
     --bit) BIT="$2"; shift 2;;
     --app-bin) APPBIN="$2"; shift 2;;
     --out) OUT="$2"; shift 2;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0;;
+    -h|--help) sed -n '2,17p' "$0"; exit 0;;
     *) echo "unknown option $1" >&2; exit 2;;
   esac
 done
@@ -102,6 +103,20 @@ fi
 
 [ "$(python3 "$ROOT/tools/core_toml.py" get "$CORE" delivery)" = cfw ] || { echo "$CORE: $TRX_CORE_DESC does not say delivery = \"cfw\"" >&2; exit 1; }
 [ -d "$ROOT/vendor/gideon/fpga" ] || { echo "vendor/gideon is missing: run tools/vendor_gideon.sh in the TRX64U tree first" >&2; exit 1; }
+if ! command -v vivado >/dev/null 2>&1; then
+  settings=/opt/Xilinx/Vivado/2024.1/settings64.sh
+  if [ -f "$settings" ]; then
+    echo "build.sh: sourcing $settings"
+    # shellcheck disable=SC1090
+    . "$settings"
+  fi
+fi
+command -v vivado >/dev/null 2>&1 || {
+  echo "build.sh: vivado is not on PATH, and /opt/Xilinx/Vivado/2024.1/settings64.sh is absent." >&2
+  echo "  Run this script inside vivado-env:2024.1, from the TRX64U root:" >&2
+  echo "  docker run --rm -v \"\$PWD\":/src -w /src vivado-env:2024.1 bash cores/a2600/build.sh [options]" >&2
+  exit 1
+}
 b="$ROOT/host/$BUILD"
 rm -rf "${b:?}"; mkdir -p "$b"
 envs=()
