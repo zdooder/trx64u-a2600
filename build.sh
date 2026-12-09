@@ -5,13 +5,17 @@
 # Run it with bash, not sh.
 #
 #   bash cores/a2600/build.sh [--checkout-platform] [--build-dir <name under host/>] [--stop synth|place|route]
-#   bash cores/a2600/build.sh --app --sdk <trx64-sdk-x.y.z.tar.gz> [--out <dir>]
+#   bash cores/a2600/build.sh --app [--sdk <trx64-sdk-x.y.z.tar.gz>] [--out <dir>]
 #   bash cores/a2600/build.sh --pack-cor --bit host/build_mono_a2600/a2600_mono.bit --app-bin <a2600.app> [--out <dir>]
 #
 # The bitstream lands in host/<build-dir> of the TRX64U checkout (default
 # host/build_mono_a2600): a2600_mono.bit, timing.rpt, utilization*.rpt,
 # route_status.rpt, vivado.log. Exit 1 when there is no bitstream or the setup
-# slack is negative. A TRX64U HEAD other than the commit in mono/host/FROM is
+# slack is negative. --app with no --sdk builds the SDK from this TRX64U tree
+# and links the app from that package. The compiler is riscv32-unknown-elf-gcc, or an
+# xPack riscv-none-elf-gcc under /opt/xpacks, which this script exposes under the
+# name the TRX64U makefiles use. After the link, the F8 Build version is rewritten
+# from mono/core.toml and this repo's commit. A TRX64U HEAD other than the commit in mono/host/FROM is
 # an error, and that checkout is left as it is. --checkout-platform detaches
 # it at that commit when no tracked file is modified. cores/a2600 is untracked
 # in that tree; if the path is tracked, the switch is refused.
@@ -31,7 +35,7 @@ while [ $# -gt 0 ]; do
     --bit) BIT="$2"; shift 2;;
     --app-bin) APPBIN="$2"; shift 2;;
     --out) OUT="$2"; shift 2;;
-    -h|--help) sed -n '2,17p' "$0"; exit 0;;
+    -h|--help) sed -n '2,21p' "$0"; exit 0;;
     *) echo "unknown option $1" >&2; exit 2;;
   esac
 done
@@ -81,8 +85,73 @@ for p in tools/vivado_lib.tcl tools/core_toml.py cores/common/av_port.v vendor/i
 done
 
 if [ "$APP" = 1 ]; then
-  [ -n "$SDK" ] || { echo "--app needs --sdk <trx64-sdk-x.y.z.tar.gz>" >&2; exit 2; }
-  exec "$ROOT/tools/sdk_core_app.sh" "$SDK" "$CORE" "$OUT"
+  rv="${RV_PREFIX:-riscv32-unknown-elf-}"
+  if ! command -v "${rv}gcc" >/dev/null 2>&1; then
+    shopt -s nullglob
+    xgcc=(/opt/xpacks/xpack-riscv-none-elf-gcc-*/bin/riscv-none-elf-gcc)
+    shopt -u nullglob
+    [ "${#xgcc[@]}" -ge 1 ] || { echo "build.sh: no ${rv}gcc, and no /opt/xpacks/xpack-riscv-none-elf-gcc-*/bin/riscv-none-elf-gcc." >&2; exit 1; }
+    xbin="$(dirname "$(printf '%s\n' "${xgcc[@]}" | sort | tail -1)")"
+    wrap="${TMPDIR:-/tmp}/a2600-riscv"
+    mkdir -p "$wrap"
+    for tool in gcc g++ c++ ar as ld nm objcopy objdump ranlib size strip readelf; do
+      [ -x "$xbin/riscv-none-elf-$tool" ] && ln -sfn "$xbin/riscv-none-elf-$tool" "$wrap/${rv}$tool"
+    done
+    export PATH="$wrap:$xbin:$PATH"
+    command -v "${rv}gcc" >/dev/null 2>&1 || { echo "build.sh: $xbin has no riscv-none-elf-gcc." >&2; exit 1; }
+    echo "build.sh: using $($rv gcc --version | head -1) from $xbin"
+  fi
+  # GCC 12 and later assemble CSR ops only when -march names zicsr. The tree's
+  # default is rv32im, which matches the xPack 11.3 the project builds with.
+  march=rv32im
+  if ! printf '%s\n' 'void f(void){__asm__ volatile("csrr a5,mtvec");}' | "${rv}gcc" -march="$march" -mabi=ilp32 -x c -c -o /dev/null - >/dev/null 2>&1; then
+    march=rv32im_zicsr
+    echo "build.sh: this gcc needs -march=$march for the FreeRTOS CSR instructions"
+  fi
+  # The app link starts with a clean environment. It keeps APP_EXTRA and appends
+  # it after -march=rv32im; gcc uses the last -march.
+  if [ "$march" != rv32im ]; then
+    APP_EXTRA="${APP_EXTRA:+$APP_EXTRA }-march=$march"
+    export APP_EXTRA
+  fi
+  if [ -z "$SDK" ]; then
+    gtools="$ROOT/vendor/gideon/tools"
+    H="$ROOT/host-app/target"
+    [ -d "$gtools" ] || { echo "build.sh: $gtools is missing. Run tools/vendor_gideon.sh in the TRX64U tree." >&2; exit 1; }
+    J="${JOBS:-$(nproc)}"
+    if ! { [ -x "$gtools/hex2bin" ] && head -c4 "$gtools/hex2bin" | grep -q ELF; }; then
+      make -C "$gtools" hex2bin checksum swap >/dev/null
+    fi
+    mkdir -p "$ROOT/host-app/tools"
+    ln -sfn "$gtools/hex2bin" "$ROOT/host-app/tools/hex2bin"
+    ln -sfn "$gtools/checksum" "$ROOT/host-app/tools/checksum"
+    echo "build.sh: building the SDK base from $ROOT"
+    for lib in lwip lvgl; do make -j"$J" -C "$H/libs/riscv/$lib"; done
+    make -C "$H/u64ii/riscv/coreapp" gitinfo
+    make -j"$J" -C "$H/u64ii/riscv/coreapp" "MARCH=$march"
+    make -C "$H/u64ii/riscv/coreapp" sdkbase "MARCH=$march"
+    mkdir -p "$OUT/sdk"
+    SDK_COMMIT="$(git -C "$ROOT" rev-parse --short=8 HEAD)" \
+      bash "$ROOT/tools/sdk_pack.sh" "$OUT/sdk" "$H/u64ii/riscv/coreapp/output/sdkbase"
+    shopt -s nullglob
+    tarballs=("$OUT/sdk"/trx64-sdk-*.tar.gz)
+    [ "${#tarballs[@]}" = 1 ] || { echo "build.sh: expected one SDK tarball in $OUT/sdk" >&2; exit 1; }
+    SDK="${tarballs[0]}"
+    echo "build.sh: SDK $SDK"
+  fi
+  bash "$ROOT/tools/sdk_core_app.sh" "$SDK" "$CORE" "$OUT"
+  base="$(python3 "$ROOT/tools/core_toml.py" get "$CORE" version)"
+  sha8="$(git -C "$HERE" rev-parse --short=8 HEAD)"
+  tag="$(git -C "$HERE" describe --exact-match --tags 2>/dev/null || true)"
+  tag="${tag#v}"
+  if [ -n "$tag" ] && [ "$tag" = "$base" ]; then
+    ver="$base"
+  else
+    ver="$(TRX_VERSION_SHA8="$sha8" bash "$ROOT/ci/version.sh" with "$base")"
+  fi
+  python3 -I "$ROOT/tools/stamp_version.py" stamp "$OUT/$CORE.app" "$OUT/$CORE.elf" --version "$ver"
+  echo "build.sh: $CORE.app version $ver"
+  exit 0
 fi
 
 if [ "$PACK" = 1 ]; then
@@ -117,6 +186,14 @@ command -v vivado >/dev/null 2>&1 || {
   echo "  docker run --rm -v \"\$PWD\":/src -w /src vivado-env:2024.1 bash cores/a2600/build.sh [options]" >&2
   exit 1
 }
+# Vivado 2024.1 loads librdi_commontasks.so against libtinfo.so.5. Ubuntu 22.04 ships .so.6.
+if [ ! -e /lib/x86_64-linux-gnu/libtinfo.so.5 ] && [ -e /lib/x86_64-linux-gnu/libtinfo.so.6 ]; then
+  tinfo="${TMPDIR:-/tmp}/a2600-libtinfo"
+  mkdir -p "$tinfo"
+  ln -sfn /lib/x86_64-linux-gnu/libtinfo.so.6 "$tinfo/libtinfo.so.5"
+  export LD_LIBRARY_PATH="$tinfo${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  echo "build.sh: using libtinfo.so.6 as libtinfo.so.5 ($tinfo)"
+fi
 b="$ROOT/host/$BUILD"
 rm -rf "${b:?}"; mkdir -p "$b"
 envs=()

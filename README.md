@@ -10,7 +10,7 @@ The user-manual section is [11.24](../../docs/manual/11-cores.md) in the TRX64U 
 
 This repository is the core only. It builds when it is checked out at `cores/a2600` inside a TRX64U-MultiCore tree, and that tree is the commit named in `mono/host/FROM`. The host HDL in the bitstream is the copy under `mono/host/`. The TRX64U checkout supplies `cores/common`, `vendor/gideon`, `vendor/icepi`, and `tools/`.
 
-`build.sh` is bash. Run it with `bash`, not `sh`. When `vivado` is not already on `PATH`, the script sources `/opt/Xilinx/Vivado/2024.1/settings64.sh`. Without that install, use the `vivado-env:2024.1` image and run the script inside it from the TRX64U root.
+`build.sh` is bash. Run it with `bash`, not `sh`. When `vivado` is not already on `PATH`, the script sources `/opt/Xilinx/Vivado/2024.1/settings64.sh`. Vivado 2024.1 wants `libtinfo.so.5`; on Ubuntu 22.04 the script points that name at `libtinfo.so.6`. Without that install, use the `vivado-env:2024.1` image and run the script inside it from the TRX64U root.
 
 ```bash
 git clone https://github.com/Jondalar/TRX64U-MultiCore.git
@@ -26,14 +26,14 @@ docker run --rm -v "$PWD":/src -w /src vivado-env:2024.1 \
 
 `cores/a2600` is untracked in the TRX64U clone. Without `--checkout-platform`, a HEAD other than the commit in `mono/host/FROM` is an error and that checkout stays where it is. With the flag, `build.sh` detaches the TRX64U tree at that commit when no tracked file is modified. It refuses the switch when `cores/a2600` is tracked, because the checkout would replace this core. Vivado writes its products under `host/build_mono_a2600/` there.
 
-`vendor/gideon` has to be present (`tools/vendor_gideon.sh` in the TRX64U tree). The app is linked from an SDK package, not from the TRX64U sources:
+`vendor/gideon` has to be present (`tools/vendor_gideon.sh` in the TRX64U tree). `--app` builds the SDK from that tree and links the Atari app from the package it just packed. The compiler is `riscv32-unknown-elf-gcc` on `PATH`, or an xPack `riscv-none-elf-gcc` under `/opt/xpacks`, which the script exposes under the name the TRX64U makefiles use. GCC 12 and later (the xPack 15.2 install) require `-march=rv32im_zicsr` for the FreeRTOS CSR instructions. The script adds that for the SDK build, and passes the same `-march` into the app link, when the compiler rejects `rv32im`. `--sdk` names a tarball instead of building one.
 
 ```bash
-bash cores/a2600/build.sh --app --sdk /path/to/trx64-sdk-x.y.z.tar.gz
+bash cores/a2600/build.sh --app
 bash cores/a2600/build.sh --pack-cor --bit host/build_mono_a2600/a2600_mono.bit --app-bin dist/a2600.app
 ```
 
-`--app` writes `dist/a2600.app` in the TRX64U checkout. `--pack-cor` writes `dist/a2600.cor`.
+`--app` writes `dist/a2600.app` in the TRX64U checkout, and the tarball under `dist/sdk/`. After the link it stamps the F8 Build version from `mono/core.toml` and this repo's commit: `0.0.1-dev+<sha>` on a development commit, and `0.0.1` when that commit is tagged `v0.0.1`. `--pack-cor` writes `dist/a2600.cor`.
 
 ## Start
 
