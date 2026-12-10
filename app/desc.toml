@@ -19,7 +19,7 @@ service_op = "a2600.picture"
 service_period_ms = 20
 needs_program = "Choose a cartridge (.a26, .bin or .zip) in Library (F3)"
 program_ext = ".a26"
-caps = ["cartridge"]
+caps = ["cartridge", "pad"]
 
 # 160 x 342 is the buffer. A colour clock is 8:5. a2600.picture shows 240 NTSC rows
 # (video_stabilize's window). x0 560 is 160 x 5 on 1080p.
@@ -62,15 +62,34 @@ values = ["A", "B"]
 reg_bind = { reg = "console.toggles", shift = 2, mask = 0x01, bytes = [1, 0] }
 
 [[core_setting]]
+key = "Controllers"
+group = "input"
+values = ["Joystick", "Paddles"]
+reg_bind = { reg = "console.paddle", mask = 0x01 }
+
+[[core_setting]]
 key = "Joystick ports"
 group = "input"
 values = ["Normal", "Swapped"]
 reg_bind = { reg = "console.joy_swap", mask = 0x01 }
 
+# One software writer for the host joystick lines. USB controllers are the pad service
+# (the first on port 1, the second on port 2). Keyboard is W A S D and Space on port 1.
+# None releases both ports. The 9-pin pins are OR'd in the gateware and stay live.
+# Keyboard is the stored fallback. Until the person chooses, a plugged-in controller
+# selects USB Controller(s) for this run and nothing is written.
 [[core_setting]]
-key = "Controllers"
-values = ["Joystick", "Paddles"]
-reg_bind = { reg = "console.paddle", mask = 0x01 }
+key = "Software Joystick"
+group = "input"
+values = ["USB Controller(s)", "Keyboard", "None"]
+default = "Keyboard"
+apply = "a2600.stick"
+
+[[core_setting]]
+key = "Pad map"
+group = "input"
+values = ["Default", "Custom"]
+apply = "pad.set_map"
 
 # ---- tasks: Home. "Reset" is the cold restart (Ctrl+R). Game reset and Game select are the console switches.
 [[task]]
@@ -87,6 +106,16 @@ closes_menu = true
 label = "Reset"
 op = "machine.cold_reset"
 closes_menu = true
+
+[[task]]
+group = "input"
+label = "Map buttons, pad 1"
+op = "menu.pad_map_1"
+
+[[task]]
+group = "input"
+label = "Map buttons, pad 2"
+op = "menu.pad_map_2"
 
 # ---- media slot and file types
 [[media]]
@@ -125,6 +154,13 @@ ext = ".zip"
 mod = [58, 255]
 actions = [64, 40, 43, 17, 34, 41, 255]
 pc_keys = true
+
+# Host joystick lines: port 1 then port 2, bits up, down, left, right, fire.
+# The picture poll calls the pad service only while Software Joystick is USB Controller(s).
+[pad]
+output = "joystick"
+buttons = ["Up", "Down", "Left", "Right", "Fire"]
+default = ["up", "down", "left", "right", "face_bottom"]
 
 [mount]
 names = ["Cartridge"]

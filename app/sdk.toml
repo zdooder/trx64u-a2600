@@ -21,6 +21,17 @@ base_blocks = ["cart_regs", "icap_id", "icap_data", "icap_enable", "icap_count",
 name = "a2600"
 sources = ["a2600.cc", "a2600_zip.cc", "a2600_tinfl.c"]
 headers = ["a2600_regs.h", "a2600_zip.h", "hk_defaults.h"]
+# USB controllers: a2600.cc names the pad (PadSpec, caps "pad") and paces it from a2600.picture
+needs = ["pad"]
 # T239.5 D4: the tests of the library, by the step of the matrix (units of tests/coreapp/run.sh,
 # built as this app: a2600app). unit = 2, service = 8, ui = 9, api = 10.
 tests = { unit = ["a2600"], service = ["a2600_descgen"], ui = ["a2600_desc", "a2600_hotkeys", "a2600_joyswap", "a2600_keywalk"], api = ["a2600_memops", "a2600_uicover"] }
+
+# USB controllers (the descriptor's pad spec, caps "pad"): the pad service, its maps and the mapping wizard, the HID reader and the XInput driver.
+[[library]]
+name = "pad"
+sources = ["pad.cc", "hidpad.cc", "pad_ops.cc", "padwiz.cc", "xinput.cc", "usb_xinput.cc", "pad_exports.cc", "pad_board.cc"]
+headers = ["pad.h", "hidpad.h", "xinput.h", "usb_xinput.h", "pad_api.h"]
+exports = [{ name = "pad", major = 1, table = "pad_table" }]
+init = "pad_lib_init"
+core = "pad_lib_core"

@@ -10,6 +10,7 @@ extern const CoreDesc a2600_desc;   // cores.h lists the shared app's cores; the
 #include "desc_check.h"
 #include "menuctl.h"
 #include "keyboard.h"
+#include "pad.h"
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -226,6 +227,69 @@ int main()
     io.key(60, false);
     CHECK_EQ(ops_call(&c, "a2600.picture", 0, 0, &pic), 0);
     CHECK_EQ(io.joy[0], 0);
+
+    // Software Joystick defaults to Keyboard (the lines above). USB Controller(s) and None
+    // do not put the keyboard on port 1. Leaving USB releases both ports.
+    int si = st.find("Software Joystick");
+    CHECK(si >= 0);
+    CHECK_EQ(st.value(si), 1);
+    CHECK_STR(st.item(si).values[0], "USB Controller(s)");
+    CHECK_STR(st.item(si).values[1], "Keyboard");
+    CHECK_STR(st.item(si).values[2], "None");
+    io.key(9, true);
+    st.set(si, 0);
+    CHECK_EQ(ops_call(&c, "a2600.picture", 0, 0, &pic), 0);
+    CHECK_EQ(io.joy[0], 0);
+    CHECK_EQ(io.joy[1], 0);
+    st.set(si, 2);
+    CHECK_EQ(ops_call(&c, "a2600.picture", 0, 0, &pic), 0);
+    CHECK_EQ(io.joy[0], 0);
+    st.set(si, 1);
+    CHECK_EQ(ops_call(&c, "a2600.picture", 0, 0, &pic), 0);
+    CHECK_EQ(io.joy[0], 0x01);
+    io.key(9, false);
+    CHECK_EQ(ops_call(&c, "a2600.picture", 0, 0, &pic), 0);
+    CHECK_EQ(io.joy[0], 0);
+
+    // No saved choice: a plugged-in controller selects USB Controller(s) for this run and writes
+    // nothing. Unplugging returns to Keyboard. A chosen value stays while a controller is there.
+    static const uint8_t hat_pad[] = {
+        0x05, 0x01, 0x09, 0x05, 0xA1, 0x01,
+        0x15, 0x00, 0x25, 0x01, 0x35, 0x00, 0x45, 0x01, 0x75, 0x01, 0x95, 0x0E, 0x05, 0x09, 0x19, 0x01, 0x29, 0x0E, 0x81, 0x02,
+        0x95, 0x02, 0x81, 0x01,
+        0x05, 0x01, 0x25, 0x07, 0x46, 0x3B, 0x01, 0x75, 0x04, 0x95, 0x01, 0x65, 0x14, 0x09, 0x39, 0x81, 0x42,
+        0x65, 0x00, 0x95, 0x01, 0x81, 0x01,
+        0x26, 0xFF, 0x00, 0x46, 0xFF, 0x00, 0x09, 0x30, 0x09, 0x31, 0x09, 0x32, 0x09, 0x35, 0x75, 0x08, 0x95, 0x04, 0x81, 0x02,
+        0x06, 0x00, 0xFF, 0x09, 0x20, 0x95, 0x01, 0x81, 0x02,
+        0xC0 };
+    static int pad_key;
+    Settings live(a2600_desc.settings, a2600_desc.nsettings, a2600_desc.store, &fs, "/sd/a2600-stick.cfg", 0);
+    live.load();
+    c.settings = &live;
+    int live_i = live.find("Software Joystick");
+    CHECK_EQ(live.layer(live_i), Settings::L_DEFAULT);
+    CHECK_EQ(live.value(live_i), 1);
+    io.key(9, true);
+    CHECK_EQ(ops_call(&c, "a2600.picture", 0, 0, &pic), 0);
+    CHECK_EQ(io.joy[0], 0x01);
+    CHECK(pad_attach(&pad_key, "pad", 0x1234, 0x0001, hat_pad, (int)sizeof(hat_pad)));
+    CHECK_EQ(ops_call(&c, "a2600.picture", 0, 0, &pic), 0);
+    CHECK_EQ(live.value(live_i), 0);
+    CHECK_EQ(live.layer(live_i), Settings::L_DEFAULT);
+    CHECK(fs.text("/sd/a2600-stick.cfg").find("Software Joystick") == std::string::npos);
+    CHECK_EQ(io.joy[0], 0);
+    pad_detach(&pad_key);
+    CHECK_EQ(ops_call(&c, "a2600.picture", 0, 0, &pic), 0);
+    CHECK_EQ(live.value(live_i), 1);
+    CHECK_EQ(io.joy[0], 0x01);
+    live.set(live_i, 2);
+    CHECK(pad_attach(&pad_key, "pad", 0x1234, 0x0001, hat_pad, (int)sizeof(hat_pad)));
+    CHECK_EQ(ops_call(&c, "a2600.picture", 0, 0, &pic), 0);
+    CHECK_EQ(live.value(live_i), 2);
+    CHECK_EQ(io.joy[0], 0);
+    pad_detach(&pad_key);
+    io.key(9, false);
+    c.settings = &st;
 
     // The buffer is 342; stabilize's NTSC window is 240. A capture that filled the pad still shows 240.
     vid.set_gateware(true);

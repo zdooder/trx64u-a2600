@@ -57,7 +57,7 @@ The 2600 has no typing keyboard, so the C64 keys are used as console and joystic
 | **D** | right |
 | **Space** | fire |
 
-That is port 1. There is no keyboard for port 2. A real joystick on the C64 9-pin ports is the other input. **Joystick ports** `Swapped` (F5 Input, or **CTRL**+**J**) exchanges the two ports.
+That is port 1, and only while **Software Joystick** is `Keyboard`. There is no keyboard for port 2. A real joystick on the C64 9-pin ports is a separate source and stays live in every mode. **Joystick ports** `Swapped` (F5 Input, or **CTRL**+**J**) exchanges the two ports.
 
 ### Console switches
 
@@ -98,8 +98,12 @@ This core uses the console hotkey map: modifier **CTRL** (USB keyboards too).
 | Color | Color, Black and white (Color) | live |
 | Left difficulty | A, B (A) | live |
 | Right difficulty | A, B (A) | live |
-| Controllers | Joystick, Paddles (Joystick) | live |
+| Controllers (Input tab) | Joystick, Paddles (Joystick) | live |
 | Joystick ports (Input tab) | Normal, Swapped (Normal) | live |
+| Software Joystick (Input tab) | USB Controller(s), Keyboard, None (Keyboard) | live |
+| Pad map (Input tab) | Default, Custom (Default) | live |
+
+`Software Joystick` chooses the one software source written into the host joystick lines. `USB Controller(s)` is the pad service: the first controller is port 1, a second is port 2. `Keyboard` is W A S D and Space on port 1. `None` releases both software ports. Until you choose a value, a plugged-in USB controller selects `USB Controller(s)`, and no controller leaves the row on `Keyboard`. That choice is for the session and is not saved; plugging or unplugging follows the controller. A value you pick is kept. The 9-pin joysticks are OR'd with that word, so they keep working. **Map buttons, pad 1** and **Map buttons, pad 2** on the Input tab learn a controller; `Pad map` `Custom` keeps that map.
 
 `Paddles` is the analog pot path of the 9-pin ports (positions on pins 9 and 5 of each port; the pair’s buttons are the port’s right and left). It is not a proven board path. Leave `Joystick` unless you are testing paddles.
 
@@ -117,7 +121,7 @@ The stored frame is 160 colour clocks wide, 8:5 pixel aspect. The app shows 240 
 - Video Touch Pad, driving controller, keypad
 - A PAL colour table or a PAL master clock
 - Save states, tape, or a BIOS
-- USB pad mapping rows (`Pad map` / `Map buttons`); this core’s Input tab is joystick-port swap only
+- Two software sources at once (USB controllers and the keyboard are one setting, not both)
 
 ## Layout
 

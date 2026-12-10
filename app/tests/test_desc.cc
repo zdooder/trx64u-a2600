@@ -360,7 +360,7 @@ int main(int, char **argv)
     }
 
     CHECK(desc_has_capability(&a2600_desc, "cartridge") && !desc_has_capability(&a2600_desc, "sio"));
-    CHECK(a2600_desc.ntasks == 3 && a2600_desc.nsettings == 5 && a2600_desc.nfiletypes == 3);
+    CHECK(a2600_desc.ntasks == 5 && a2600_desc.nsettings == 7 && a2600_desc.nfiletypes == 3);
     { MenuTree t; menu_build(&a2600_desc, &t); char b[8192]; menu_dump(&a2600_desc, &t, b, sizeof(b)); CHECK(!strstr(b, "D1:")); CHECK(!strstr(b, "Eject")); }
     golden(&a2600_desc, "a2600");
 

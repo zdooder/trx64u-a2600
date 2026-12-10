@@ -14,6 +14,9 @@
 #include "videomode.h"
 #include "regset.h"
 #include "hotkeys.h"
+#include "pad_api.h"
+#include "pad.h"
+#include "libtab.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -264,12 +267,17 @@ static const char *const joy_names[] = { "Normal", "Swapped" };
 static const RegBind b_joy = { A2600_JOY_SWAP, 0, 0x01, 0 };
 static const char *const ctl_names[] = { "Joystick", "Paddles" };
 static const RegBind b_ctl = { A2600_PADDLE, 0, 0x01, 0 };
+// Software Joystick: 0 USB Controller(s), 1 Keyboard (the stored fallback), 2 None. One writer of the host lines.
+static const char *const stick_names[] = { "USB Controller(s)", "Keyboard", "None" };
+static const char *const padmap_names[] = { "Default", "Custom" };
 static const Setting settings[] = {
     { "Color", color_names, 2, 0, WHEN_LIVE, 0, &b_color },
     { "Left difficulty", diff_names, 2, 0, WHEN_LIVE, 0, &b_diffl },
     { "Right difficulty", diff_names, 2, 0, WHEN_LIVE, 0, &b_diffr },
+    { "Controllers", ctl_names, 2, 0, WHEN_LIVE, 0, &b_ctl, 0, "input" },
     { "Joystick ports", joy_names, 2, 0, WHEN_LIVE, 0, &b_joy, 0, "input" },
-    { "Controllers", ctl_names, 2, 0, WHEN_LIVE, 0, &b_ctl },
+    { "Software Joystick", stick_names, 3, 1, WHEN_LIVE, "a2600.stick", 0, 0, "input" },
+    { "Pad map", padmap_names, 2, 0, WHEN_LIVE, "pad.set_map", 0, 0, "input" },
 };
 
 static int op_console_reset(CoreCtx *c, const OpArgs &, OpOut &)
@@ -309,6 +317,8 @@ static const Task tasks[] = {
     { "Game reset", "a2600.console_reset", 0, 0, true },
     { "Game select", "a2600.console_select", 0, 0, true },
     { "Reset", "machine.cold_reset", 0, 0, true },
+    { "Map buttons, pad 1", "menu.pad_map_1", 0, 0, false, 0, 0, false, 0, "input" },
+    { "Map buttons, pad 2", "menu.pad_map_2", 0, 0, false, 0, 0, false, 0, "input" },
 };
 
 static const OpBind run_bind[] = { B_FILE("path") };
@@ -369,6 +379,47 @@ static const MemMap a2600_mem = { 0, 0, false, "The 2600 cartridge RAM is writte
 static const int K_COLOR = 56, K_DIFFL = 59, K_DIFFR = 8, K_SELECT = 11, K_RESET = 16;
 static const int K_UP = 9, K_LEFT = 10, K_DOWN = 13, K_RIGHT = 18, K_FIRE = 60;
 
+// Software Joystick. USB Controller(s) is the pad service (first controller port 1, second port 2).
+// Keyboard is W A S D Space on port 1. None holds both ports released. The 9-pin pins are a separate
+// source, OR'd in the gateware, so they stay live in every mode.
+static const int STICK_USB = 0, STICK_KEYS = 1;
+
+static bool usb_present()
+{
+    uint32_t buttons = 0;
+    uint8_t dpad = 0;
+    return pad_state(0, &buttons, &dpad) || pad_state(1, &buttons, &dpad);
+}
+
+// The stored fallback is Keyboard. Until the person chooses a value, a plugged-in controller
+// selects USB Controller(s) for this run only (nothing is written). Unplugging returns to Keyboard.
+// A chosen value stays, whether or not a controller is there.
+static int stick_mode(CoreCtx *c)
+{
+    if (!c->settings) {
+        return STICK_KEYS;
+    }
+    int i = c->settings->find("Software Joystick");
+    if (i < 0) {
+        return STICK_KEYS;
+    }
+    if (c->settings->layer(i) == Settings::L_DEFAULT) {
+        int want = usb_present() ? STICK_USB : STICK_KEYS;
+        if (c->settings->value(i) != want) {
+            c->settings->override_value(i, want);
+        }
+    }
+    int v = c->settings->value(i);
+    return v < 0 || v > 2 ? STICK_KEYS : v;
+}
+
+static int op_stick(CoreCtx *c, const OpArgs &, OpOut &)
+{
+    stick_mode(c);     // the picture poll reads it again, including a controller that arrives later
+    return OPE_OK;
+}
+static const ArgSpec stick_arg[] = { ARG_INT("value", 0, 2) };
+
 static void poll_play(CoreCtx *c, OpOut &o)
 {
     if (!c->io) {
@@ -389,14 +440,32 @@ static void poll_play(CoreCtx *c, OpOut &o)
         c->io->wr(A2600_SW_PULSE, 0x01);
         printf("[a2600] Game reset\n");
     }
-    uint8_t joy = 0;
-    if (now.k & (1ull << K_UP)) joy |= 1u << 0;
-    if (now.k & (1ull << K_DOWN)) joy |= 1u << 1;
-    if (now.k & (1ull << K_LEFT)) joy |= 1u << 2;
-    if (now.k & (1ull << K_RIGHT)) joy |= 1u << 3;
-    if (now.k & (1ull << K_FIRE)) joy |= 1u << 4;
+    static int mode_was = -1;
     static int joy_seen = 0;
     static uint8_t joy_was = 0xFF;
+    int mode = stick_mode(c);
+    if (mode != mode_was) {
+        c->io->joy_lines(0, 0);
+        c->io->joy_lines(1, 0);
+        joy_seen = 0;
+        mode_was = mode;
+    }
+    if (mode == STICK_USB) {
+        if (const PadApi *p = (const PadApi *)libtab_export("pad", 1)) {
+            if (p->size >= sizeof(PadApi) && p->pace) {
+                p->pace(c);
+            }
+        }
+        return;
+    }
+    uint8_t joy = 0;
+    if (mode == STICK_KEYS) {
+        if (now.k & (1ull << K_UP)) joy |= 1u << 0;
+        if (now.k & (1ull << K_DOWN)) joy |= 1u << 1;
+        if (now.k & (1ull << K_LEFT)) joy |= 1u << 2;
+        if (now.k & (1ull << K_RIGHT)) joy |= 1u << 3;
+        if (now.k & (1ull << K_FIRE)) joy |= 1u << 4;
+    }
     if (!joy_seen || joy != joy_was) {
         c->io->joy_lines(0, joy);
         joy_was = joy;
@@ -452,6 +521,7 @@ static void a2600_register(OpRegistry &r)
     r.add_op("a2600.run", run_args, 1, op_run);
     r.add_op("a2600.pick", pick_args, 2, op_pick);
     r.add_op("a2600.picture", 0, 0, op_picture);
+    r.add_op("a2600.stick", stick_arg, 1, op_stick);
     r.add_op("a2600.console_reset", 0, 0, op_console_reset);
     r.add_op("a2600.console_select", 0, 0, op_console_select);
     r.add_op("a2600.toggle_color", 0, 0, op_toggle_color);
@@ -461,7 +531,11 @@ static void a2600_register(OpRegistry &r)
     r.add_state("a2600.zip.members", zip_members);
 }
 
-static const char *const caps[] = { "cartridge" };
+static const char *const caps[] = { "cartridge", "pad" };
+
+static const char *const pad_names[5] = { "Up", "Down", "Left", "Right", "Fire" };
+static const uint8_t pad_def[5] = { PAD_SRC_UP, PAD_SRC_DOWN, PAD_SRC_LEFT, PAD_SRC_RIGHT, PAD_ROLE_BOTTOM };
+static const PadSpec pad_spec = { { 0, 1 }, 5, pad_names, pad_def, 0, 0, PAD_OUT_JOY };
 
 static const ReportReg report_regs[] = {
     { "CTRL", A2600_CTRL, 1 },
@@ -483,8 +557,8 @@ const CoreDesc a2600_desc = {
     "Atari 2600 Settings",
     2,
     0, 0,
-    settings, 5,
-    tasks, 3,
+    settings, 7,
+    tasks, 5,
     filetypes, 3,
     media, 1,
     // 160 x 342 is the buffer. a colour clock is 8:5. a2600.picture shows 240 NTSC rows of it
@@ -495,13 +569,13 @@ const CoreDesc a2600_desc = {
     "a2600.picture", 20, false,
     "Choose a cartridge (.a26, .bin or .zip) in Library (F3)", ".a26",
     a2600_register,
-    caps, 1,
+    caps, 2,
     false, false, 0, 0, 0, 0, 0, 0, 0,          // board_caps, id_shared, reset_writes .. fbwin
     0, 0, 0, 0, 0, 0, 0,                        // type_op, run_op, cold_ram, cold_start, id_feat_*
     0, 0,                                      // menu_rec, menu_rec_n
     0,                                         // core_id
     report_regs, 7,
-    0, false, 0, 0, false,                     // rawkeys, own_volume, pad, live_ms, menu_first
+    0, false, &pad_spec, 0, false,             // rawkeys, own_volume, pad, live_ms, menu_first
     0, 0,
     &mount_slots,
     &hk_console,

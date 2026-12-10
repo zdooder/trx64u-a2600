@@ -7,8 +7,12 @@ Atari 2600 F1/home 5 fixed:11:Load config...
 Atari 2600 F5/settings 0 set:Color
 Atari 2600 F5/settings 1 set:Left difficulty
 Atari 2600 F5/settings 2 set:Right difficulty
-Atari 2600 F5/settings 3 set:Controllers
-Atari 2600 F5/input 0 set:Joystick ports
+Atari 2600 F5/input 0 set:Controllers
+Atari 2600 F5/input 1 set:Joystick ports
+Atari 2600 F5/input 2 set:Software Joystick
+Atari 2600 F5/input 3 set:Pad map
+Atari 2600 F5/input 4 task:Map buttons, pad 1
+Atari 2600 F5/input 5 task:Map buttons, pad 2
 Atari 2600 F8/expert 0 fixed:13:Actions
 Atari 2600 F8/expert 1 fixed:6:Restart core
 Atari 2600 F8/expert 2 fixed:7:Return to host menu
